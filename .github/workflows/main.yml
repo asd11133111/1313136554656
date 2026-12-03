@@ -1,0 +1,65 @@
+name: Build 监管开关 IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Randomblock1/theos-action@v1
+
+      # 终极扁平版：所有文件都在仓库根目录，网页上传不会漏子文件夹。
+      # 编译前由工作流自动重建 Resources/ 和 tools/，Makefile 无需改动。
+      - name: Preflight 检查源文件
+        run: |
+          echo "=== 仓库根目录文件 ==="
+          ls -la
+          missing=0
+          for f in Makefile control entitlements.plist Info.plist main.m XWAppDelegate.m XWAppDelegate.h XWViewController.m XWViewController.h XWRootHelper.m XWRootHelper.h verify_ipa.py; do
+            if [ ! -f "$f" ]; then
+              echo "::error::缺少 $f —— 请把 zip 里全部文件传到仓库根目录（一个都不能少）"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then exit 1; fi
+          echo "源文件齐全，开始重建目录"
+
+      - name: 重建 Resources 与 tools 目录
+        run: |
+          mkdir -p Resources tools
+          cp -f Info.plist Resources/Info.plist
+          cp -f verify_ipa.py tools/verify_ipa.py
+          echo "=== Resources ==="
+          ls -la Resources/
+          echo "=== tools ==="
+          ls -la tools/
+
+      - name: Build IPA
+        run: make clean && make package FINALPACKAGE=1
+
+      # 只改文件名，不碰包内内容
+      - name: Rename IPA
+        run: |
+          ver=$(python3 -c "import plistlib; print(plistlib.load(open('Info.plist','rb'))['CFBundleShortVersionString'])")
+          old=$(ls packages/*.ipa | head -n1)
+          mv -f "$old" "packages/小旺数码-监管开关-v${ver}.ipa"
+
+      - name: Make TIPA
+        run: cp -f packages/*.ipa "packages/小旺数码-监管开关.tipa"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: 小旺数码-监管开关
+          path: |
+            packages/*.ipa
+            packages/*.tipa
+          if-no-files-found: error
+
+      # 防止 303：确认 Info.plist 的 CFBundleExecutable 与实际二进制一致
+      - name: Verify
+        run: python3 tools/verify_ipa.py packages/*.ipa
